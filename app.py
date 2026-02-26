@@ -2,6 +2,7 @@ import streamlit as st
 import pandas as pd
 import plotly.express as px
 import re
+import time
 from groq import Groq
 
 from data_utils import load_data, get_dataset_overview, get_sample_rows, get_column_info
@@ -17,6 +18,98 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="expanded"
 )
+
+# ============================================================
+# MINIMAL CSS STYLING (design only, no functionality changes)
+# ============================================================
+
+st.markdown("""
+<style>
+    /* Clean background gradient */
+    .stApp {
+        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    }
+
+    /* Hide default Streamlit branding */
+    #MainMenu, footer, header { visibility: hidden; }
+
+    /* Sidebar */
+    section[data-testid="stSidebar"] {
+        background: rgba(255, 255, 255, 0.97) !important;
+        box-shadow: 4px 0 20px rgba(0,0,0,0.08) !important;
+    }
+
+    /* Sidebar metric cards */
+    section[data-testid="stSidebar"] [data-testid="stMetric"] {
+        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%) !important;
+        border-radius: 12px !important;
+        padding: 0.8rem !important;
+        box-shadow: 0 4px 12px rgba(102,126,234,0.25) !important;
+    }
+
+    section[data-testid="stSidebar"] [data-testid="stMetric"] label {
+        color: rgba(255,255,255,0.85) !important;
+    }
+
+    section[data-testid="stSidebar"] [data-testid="stMetric"] [data-testid="stMetricValue"] {
+        color: white !important;
+        font-weight: 700 !important;
+    }
+
+    /* Chat messages */
+    [data-testid="stChatMessage"] {
+        background: rgba(255,255,255,0.95) !important;
+        border-radius: 16px !important;
+        padding: 1.25rem !important;
+        margin-bottom: 0.75rem !important;
+        box-shadow: 0 2px 12px rgba(0,0,0,0.06) !important;
+        border: 1px solid #e2e8f0 !important;
+    }
+
+    /* Main title area — white text on gradient background */
+    .main > .block-container > div:first-child h1 {
+        color: white !important;
+    }
+
+    .main > .block-container > div:first-child p {
+        color: rgba(255,255,255,0.85) !important;
+    }
+
+    /* OLAP operation info badge */
+    div[data-testid="stAlertContentInfo"] {
+        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%) !important;
+        color: white !important;
+        border: none !important;
+        border-radius: 10px !important;
+    }
+
+    div[data-testid="stAlertContentInfo"] p {
+        color: white !important;
+    }
+
+    /* Rounded dataframes and charts */
+    [data-testid="stDataFrame"] {
+        border-radius: 10px !important;
+        overflow: hidden !important;
+    }
+
+    .stPlotlyChart {
+        border-radius: 10px !important;
+        overflow: hidden !important;
+    }
+
+    /* Sidebar buttons */
+    section[data-testid="stSidebar"] .stButton > button {
+        border-radius: 8px !important;
+        transition: all 0.2s ease !important;
+    }
+
+    section[data-testid="stSidebar"] .stButton > button:hover {
+        border-color: #667eea !important;
+        color: #667eea !important;
+    }
+</style>
+""", unsafe_allow_html=True)
 
 # ============================================================
 # LOAD DATA
@@ -133,9 +226,14 @@ def parse_response(response_text):
 def execute_code(code, dataframe):
     """Execute the generated pandas code safely and return results."""
     try:
+        # Remove any accidental imports or pd.read_csv
+        code = re.sub(r"df\s*=\s*pd\.read_csv\(.+?\)", "# df already loaded", code)
+        code = re.sub(r"^import .+$", "", code, flags=re.MULTILINE)
+        code = re.sub(r"^from .+$", "", code, flags=re.MULTILINE)
+
         # Create a safe execution environment
         exec_globals = {
-            "df": dataframe,
+            "df": dataframe.copy(),
             "pd": pd,
             "px": px,
         }
@@ -155,42 +253,42 @@ def execute_code(code, dataframe):
 
 
 # ============================================================
-# HELPER: Call the Groq API
+# HELPER: Call the Groq API with retry
 # ============================================================
 
 def ask_llm(user_question):
-    """Send the user question to Groq and return the response."""
-    try:
-        # Build messages list with system prompt + history + new question
-        messages = [
-            {"role": "system", "content": SYSTEM_PROMPT}
-        ]
+    """Send the user question to Groq with automatic retry."""
+    messages = [
+        {"role": "system", "content": SYSTEM_PROMPT}
+    ]
 
-        # Add chat history
-        for msg in st.session_state.chat_history:
-            messages.append({
-                "role": msg["role"],
-                "content": msg["content"]
-            })
-
-        # Add the new user message
+    for msg in st.session_state.chat_history:
         messages.append({
-            "role": "user",
-            "content": user_question
+            "role": msg["role"],
+            "content": msg["content"]
         })
 
-        # Call the API
-        response = client.chat.completions.create(
-            model=MODEL_NAME,
-            messages=messages,
-            temperature=0.1,
-            max_tokens=4096,
-        )
+    messages.append({
+        "role": "user",
+        "content": user_question
+    })
 
-        return response.choices[0].message.content, None
+    max_retries = 3
+    for attempt in range(max_retries):
+        try:
+            response = client.chat.completions.create(
+                model=MODEL_NAME,
+                messages=messages,
+                temperature=0.1,
+                max_tokens=4096,
+            )
+            return response.choices[0].message.content, None
 
-    except Exception as e:
-        return None, str(e)
+        except Exception as e:
+            if attempt < max_retries - 1:
+                time.sleep(2)
+            else:
+                return None, f"Unable to connect after {max_retries} attempts. Please try again in a moment. (Error: {str(e)})"
 
 
 # ============================================================
