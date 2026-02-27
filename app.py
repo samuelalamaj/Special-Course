@@ -155,7 +155,7 @@ with st.sidebar:
     for operation, prompts in EXAMPLE_PROMPTS.items():
         with st.expander(f"**{operation}**"):
             for prompt in prompts:
-                if st.button(prompt, key=f"btn_{prompt[:20]}_{operation}"):
+                if st.button(prompt, key=f"btn_{hash(prompt)}_{operation}"):
                     st.session_state.selected_prompt = prompt
 
     st.markdown("---")

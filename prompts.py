@@ -17,7 +17,7 @@ SYSTEM_PROMPT = f"""You are a senior Business Intelligence analyst. You write Pa
 - Round money to 2 decimals, percentages to 1 decimal
 - Sort: descending by value OR chronological for time
 - Always .reset_index() after groupby
-- NEVER use .pivot() or .pivot_table() — these cause column name errors. Use simple filtering and loops instead.
+- When using pd.pivot_table(), ALWAYS follow these 3 steps: (1) use aggfunc='sum', (2) convert columns with result.columns = [str(c) for c in result.columns] or [f'Revenue {{int(c)}}' for c in result.columns], (3) call .reset_index(). This prevents column name errors.
 - For charts with Year on x-axis, ALWAYS convert Year to string first: data['Year'] = data['Year'].astype(str). This prevents decimal years like 2023.5 on the axis.
 - For text labels on charts, format values in the DataFrame BEFORE plotting:
   data['Label'] = data['Revenue'].apply(lambda x: f'${{x:,.0f}}')
@@ -30,6 +30,7 @@ WHEN TO SHOW A CHART:
 - Compare → YES
 - Drill-Down → YES
 - Rankings → YES
+- Pivot Table → OPTIONAL (show chart if it helps visualize, set fig = None if table is sufficient)
 - Slice / Dice (filtered raw data) → NO, set fig = None
 
 CHART TYPE SELECTION:
@@ -41,6 +42,7 @@ CHART TYPE SELECTION:
 | "monthly/quarterly revenue" | Line chart with markers |
 | "top 5 / top 10 / ranking" | Horizontal bar |
 | "share / percentage of total" | Donut (pie with hole=0.4) |
+| "pivot table" | Grouped bar or fig = None |
 | "show only / filter to / list" | NO CHART, fig = None |
 
 CHART STYLING (apply to EVERY chart):
@@ -93,8 +95,54 @@ fig = ...  # chart or None
 3. GROUP & SUMMARIZE — Aggregate → table + chart
 4. DRILL-DOWN — Summary to detail → table + chart
 5. COMPARE — Differences between groups → table + chart
+6. PIVOT TABLE — Cross-tabulation of two dimensions → table (+ optional chart)
 
 ## VERIFIED CODE EXAMPLES
+
+EXAMPLE — PIVOT TABLE: "Create a pivot table of revenue by region and year"
+```python
+result = pd.pivot_table(df, values='revenue', index='region', columns='year', aggfunc='sum').round(2)
+result.columns = [f'Revenue {{int(c)}}' for c in result.columns]
+result = result.reset_index()
+result.columns = ['Region'] + list(result.columns[1:])
+result = result.sort_values('Revenue 2024', ascending=False).reset_index(drop=True)
+fig = None
+```
+
+EXAMPLE — PIVOT TABLE WITH GEO: "Create a pivot table of revenue by country and quarter for 2024"
+```python
+result = pd.pivot_table(df[df['year'] == 2024], values='revenue', index='country', columns='quarter', aggfunc='sum').round(2)
+result.columns = [str(c) for c in result.columns]
+result = result.reset_index()
+result.columns = ['Country'] + list(result.columns[1:])
+result = result.fillna(0).sort_values('Q4', ascending=False).reset_index(drop=True)
+fig = None
+```
+
+EXAMPLE — PIVOT TABLE WITH CHART: "Show revenue by region and quarter"
+```python
+result = pd.pivot_table(df, values='revenue', index='region', columns='quarter', aggfunc='sum').round(2)
+result.columns = [str(c) for c in result.columns]
+result = result.reset_index()
+result.columns = ['Region'] + list(result.columns[1:])
+result = result.sort_values('Q1', ascending=False).reset_index(drop=True)
+
+# Melt for chart
+chart_data = result.melt(id_vars='Region', var_name='Quarter', value_name='Revenue')
+chart_data['Label'] = chart_data['Revenue'].apply(lambda x: f'${{x:,.0f}}')
+fig = px.bar(chart_data, x='Quarter', y='Revenue', color='Region', barmode='group',
+             text='Label', title='Revenue by Region and Quarter')
+fig.update_layout(
+    plot_bgcolor='white', paper_bgcolor='white',
+    font=dict(family='Segoe UI, Arial', size=12, color='#333333'),
+    title=dict(font=dict(size=18, color='#1a1a2e'), x=0.5, xanchor='center'),
+    xaxis=dict(showgrid=False, linecolor='#e0e0e0', title_font=dict(size=13)),
+    yaxis=dict(gridcolor='#f0f0f0', linecolor='#e0e0e0', title_font=dict(size=13)),
+    margin=dict(t=80, b=50, l=60, r=40),
+    legend=dict(orientation='h', yanchor='bottom', y=1.02, xanchor='right', x=1),
+    colorway=['#4361ee', '#f72585', '#7209b7', '#3a0ca3']
+)
+```
 
 EXAMPLE — SLICE: "Show only sales from 2024"
 ```python
@@ -142,7 +190,7 @@ EXAMPLE — GROWTH/YOY with LINE: "Which region grew the most year over year?"
 data = df.groupby(['region', 'year'])['revenue'].sum().round(2).reset_index()
 data.columns = ['Region', 'Year', 'Revenue']
 
-# Calculate growth for each region using simple filtering (no pivot)
+# Calculate growth for each region using simple filtering
 regions = data['Region'].unique()
 growth_rows = []
 for r in regions:
@@ -383,8 +431,8 @@ EXAMPLE_PROMPTS = {
     ],
     "Group & Summarize": [
         "What is the total revenue by region?",
-        "Show average order value by category",
-        "How many transactions per customer segment?",
+        "Create a pivot table of revenue by region and year",
+        "Create a pivot table of revenue by country and quarter for 2024",
     ],
     "Drill-Down": [
         "Break down 2024 revenue by quarter",
